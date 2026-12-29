@@ -1,0 +1,6 @@
+target/
+.creed/.outputs/
+*.sqlite
+*.sqlite-*
+.env
+.env.*
