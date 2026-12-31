@@ -1,0 +1,14 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/botsitter-codegen",
+    "crates/botsitter-core",
+    "crates/botsitter-server",
+    "crates/botsitter-store",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/TechGodHQ/botsitter"

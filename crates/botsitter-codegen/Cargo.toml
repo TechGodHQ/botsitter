@@ -1,0 +1,14 @@
+[package]
+name = "botsitter-codegen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Hydra code generation for BotSitter's committed CLI, HTTP, MCP and TypeScript surfaces."
+publish = false
+
+[dependencies]
+anyhow = "1"
+hydra-codegen = { git = "https://github.com/TechGodHQ/hydra", tag = "v0.4.2" }
+hydra-core = { git = "https://github.com/TechGodHQ/hydra", tag = "v0.4.2" }
+serde_yaml = "0.9"

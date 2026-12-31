@@ -1,0 +1,51 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all -- --check
+      - run: cargo build --locked --workspace
+      - run: cargo test --locked --workspace
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: No outbound network client as a normal dependency
+        run: |
+          python3 scripts/check-no-network-clients.py
+          python3 scripts/check-no-network-clients.py --self-test
+      - run: cargo run --locked -p botsitter-codegen -- check
+      - name: Verify deterministic generated artifacts
+        run: |
+          cargo run --locked -p botsitter-codegen -- write
+          git diff --exit-code -- generated
+          mkdir -p "$RUNNER_TEMP/generated-first/ts-client"
+          cp generated/cli.rs generated/http.rs generated/mcp.json "$RUNNER_TEMP/generated-first/"
+          cp generated/ts-client/index.ts "$RUNNER_TEMP/generated-first/ts-client/"
+          cargo run --locked -p botsitter-codegen -- write
+          cmp "$RUNNER_TEMP/generated-first/cli.rs" generated/cli.rs
+          cmp "$RUNNER_TEMP/generated-first/http.rs" generated/http.rs
+          cmp "$RUNNER_TEMP/generated-first/mcp.json" generated/mcp.json
+          cmp "$RUNNER_TEMP/generated-first/ts-client/index.ts" generated/ts-client/index.ts
+          git diff --exit-code
+          test -z "$(git status --porcelain)"
+
+  creed:
+    name: Creed context drift
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - name: Install creed
+        run: go install github.com/techgodhq/creed@v0.3.0
+      - name: Emitted agent context must match .creed source
+        run: creed diff
