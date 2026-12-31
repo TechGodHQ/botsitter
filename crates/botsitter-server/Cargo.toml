@@ -1,0 +1,22 @@
+[package]
+name = "botsitter-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "BotSitter server: Hydra-generated CLI, HTTP and MCP surfaces over one dispatcher."
+publish = false
+
+[dependencies]
+anyhow = "1"
+axum = "0.8"
+botsitter-core = { path = "../botsitter-core" }
+botsitter-store = { path = "../botsitter-store" }
+clap = { version = "4", features = ["derive"] }
+hydra-mcp-http = { git = "https://github.com/TechGodHQ/hydra", tag = "v0.4.2" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }

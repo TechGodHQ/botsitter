@@ -1,0 +1,47 @@
+{
+  "locations": {
+    "botsitter_info": {}
+  },
+  "tools": [
+    {
+      "description": "Return BotSitter's identity, design-law count and no-outgoing-calls guarantee.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "name": "botsitter_info",
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "laws": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "outgoing_network_calls": {
+            "type": "boolean"
+          },
+          "storage": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "version",
+          "laws",
+          "outgoing_network_calls",
+          "storage"
+        ],
+        "type": "object"
+      }
+    }
+  ]
+}

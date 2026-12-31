@@ -1,0 +1,26 @@
+models:
+  BotsitterInfo:
+    type: object
+    required: [name, version, laws, outgoing_network_calls, storage]
+    properties:
+      name:
+        type: string
+      version:
+        type: string
+      laws:
+        type: integer
+        minimum: 0
+      outgoing_network_calls:
+        type: boolean
+      storage:
+        type: string
+
+operations:
+  - name: botsitter_info
+    description: Return BotSitter's identity, design-law count and no-outgoing-calls guarantee.
+    method: GET
+    path: /info
+    read: true
+    output_type: BotsitterInfo
+    output_schema: BotsitterInfo
+    parameters: []
