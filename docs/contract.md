@@ -59,6 +59,14 @@ Every write (`POST`) body carries a required `idempotency_key`:
   safely after a dropped connection.
 - Replaying the same key with a different request returns `409 idempotency_key_reused` and
   saves nothing.
+- The key is recorded in the same transaction as the successful write it identifies. A
+  request that fails — `422 validation_failed`, `413 body_too_large`, `404 not_found`, a
+  `409` other than a replay, or `500 internal` — saves neither the write nor the key. The
+  caller may correct the request and retry with the same key; that retry is a first write,
+  not a replay.
+- A `409 idempotency_key_reused` means the key was already recorded by an earlier
+  successful write with a different canonical request. It changes nothing: the first
+  result and its key stay as recorded.
 - Idempotency records are durable for at least the lifetime of the record they name, and
   survive a restart.
 
@@ -117,6 +125,7 @@ surface (`400`/`405`) before the operation runs.
 | `title` (task) | 1–500 characters, trimmed, not empty |
 | `body` (message) | 1–102 400 bytes of UTF-8 (100 KiB); a larger body is refused with `body_too_large` and saves nothing |
 | `text` (question) | 1–4 000 characters |
+| `text` (answer) | 1–4 000 characters, trimmed, not empty |
 | `choices` (question) | 1–6 entries |
 | `choices[].id` | 1–64 characters, unique within the question |
 | `choices[].label` | 1–200 characters |
@@ -162,7 +171,21 @@ One level; a folder never contains another folder.
 | `folder_id` | uuid \| null | The folder this topic is filed in; `null` means unfiled. |
 | `archived_at` | date-time \| null | `null` while active; set when archived. Archiving is a visibility flag, not a delete. |
 | `created_at` | date-time | |
-| `last_activity_at` | date-time | Newest content activity in the topic (§2.4 for what counts). |
+| `last_activity_at` | date-time | Newest activity in the topic; the rules below define what advances it. |
+
+**`last_activity_at`.** It is the topic's recency and the `topic_list` sort key. A new
+topic starts with `last_activity_at` equal to its `created_at`. It advances to the write's
+`occurred_at` when a write records activity in the topic:
+
+- `task_create` for a task in the topic;
+- `message_post` to the topic's own chat, or to a task in the topic;
+- `question_post` or `question_answer` on a task in the topic;
+- a task status change (`task_update` with `status`) for a task in the topic;
+- the arrival record of a task moved into the topic (§2.8).
+
+It does not advance on topic metadata (rename, move, archive), task metadata (title,
+urgent, important, archive), a task's departure from the topic when it is moved out,
+folder changes, or an idempotent replay.
 
 **The built-in `everything` topic.** It is created on first start and always exists:
 
@@ -170,9 +193,11 @@ One level; a folder never contains another folder.
 - It can never be renamed, moved into a folder, archived or deleted. Any attempt returns
   `409 builtin_topic_immutable`.
 - `folder_id` is always `null`; `archived_at` is always `null`.
-- Its `last_activity_at` is the newest activity anywhere in the service (derived at read
-  time; never stored and never the subject of a change record), so it always sorts first in
-  `topic_list` and represents the service's recency.
+- Its `last_activity_at` is derived at read time as the `occurred_at` of the newest change
+  recorded with any `topic_id`, falling back to its own `created_at` (the service's first
+  start) before the first such change. It is never stored and never the subject of a
+  change record, so it is never null, always sorts first in `topic_list` and represents
+  the service's recency.
 - Tasks and messages may live in it like any other topic.
 
 ### 2.4 Task
@@ -200,7 +225,10 @@ Rules:
 - Archiving never changes the status and never blocks reads or writes; it only changes the
   default list visibility (§3.3).
 - A task may move to another topic (`task_update.topic_id`); its messages follow because a
-  task message's topic is derived from the task at read time (§2.5).
+  task message's topic is derived from the task at read time (§2.5). A move is recorded as
+  a departure `task_updated` under the old topic and an arrival `task_updated` under the
+  new topic; it advances only the destination topic's `last_activity_at` and not the
+  task's own (§2.3, §2.8, §3.6).
 - `last_activity_at` advances on messages, questions, answers and status changes. Metadata
   edits (title, urgent, important, archive, move) do not advance it.
 
@@ -250,14 +278,14 @@ A question asks for a choice or free text on a task. A task has at most one open
 | --- | --- | --- |
 | `id` | string | Caller-supplied, 1–64 characters, unique within the question; the answer references it. |
 | `label` | string | 1–200 characters. |
-| `description` | string \| null | Optional detail, up to 1 000 characters. |
+| `description` | string \| null | Optional in the request; every response carries it, `null` when absent. Up to 1 000 characters. |
 
 **Answer**
 
 | Field | Type | Notes |
 | --- | --- | --- |
 | `choice_id` | string \| null | One of the question's choice ids, or `null`. |
-| `text` | string \| null | Free text, or `null`. |
+| `text` | string \| null | Free text, 1–4 000 characters after trimming and not empty when supplied, or `null`. |
 | `answered_by` | [Author](#21-author) | Who answered. |
 | `answered_at` | date-time | |
 
@@ -267,6 +295,10 @@ Rules:
   nothing.
 - At least one of `choice_id` and `text` is required. Both may be supplied only when
   `allow_free_text` is true; otherwise `text` returns `422 free_text_not_allowed`.
+- Free text is trimmed before it is stored; an empty or all-whitespace `text` is `422
+  validation_failed`. With a label of at most 200 characters and text of at most 4 000
+  characters, the composed answer body (`label`, a blank line, then `text`) is at most
+  16 802 UTF-8 bytes, always inside the 102 400-byte message limit of §1.6.
 - `choice_id` must match one of the question's choices, else `422 unknown_choice`.
 - Posting a new question on a task that has an open one marks the open one `withdrawn` and
   creates the new question. The task stays `needs_input`.
@@ -306,7 +338,7 @@ One record in the ordered change stream (Law 6).
 | `entity_type` | `topic` \| `folder` \| `task` \| `message` \| `question` | What changed. |
 | `action` | `created` \| `updated` \| `deleted` | What happened to it. |
 | `entity_id` | uuid | The entity's id. |
-| `topic_id` | uuid \| null | The affected topic when there is one; `null` for folder events. |
+| `topic_id` | uuid \| null | The affected topic when there is one; `null` for folder events. A cross-topic task move produces two records, one per topic (see the rules below). |
 | `task_id` | uuid \| null | The affected task when there is one; `null` for topic and folder events. |
 | `author_kind` | `person` \| `agent` \| null | The kind of the author whose write caused the change, when the write carries an author; otherwise `null`. |
 | `occurred_at` | date-time | When the change was recorded. |
@@ -324,6 +356,11 @@ Rules:
   `question_updated`, `message_created`, `task_updated` and `topic_updated`;
   `folder_delete` emits `folder_deleted` and one `topic_updated` per topic whose folder was
   cleared. `everything`'s derived `last_activity_at` never produces a change.
+- The one exception to one record per entity is a cross-topic task move: it emits two
+  `task_updated` changes for the same task, one with the old `topic_id` (the departure) and
+  one with the new `topic_id` (the arrival), in the same transaction with consecutive
+  cursors and the same `occurred_at`. It also emits `topic_updated` for the destination
+  topic because that topic's `last_activity_at` advanced, and none for the old topic.
 - An idempotent replay emits no change.
 
 ## 3. Operations
@@ -448,8 +485,11 @@ it is not. Counts per status for one topic and for all topics come back in one c
 and at least one of `title`, `urgent`, `important`, `status`, `topic_id`. Response `Task`.
 `status` may be any of the four values (a `done` task can be reopened); an unknown status
 is `422 validation_failed`. `topic_id` moves the task; its messages follow because their
-topic is derived from the task at read time. A no-op update (all supplied values already
-equal) succeeds and emits no change. `404 not_found` for a missing task or target topic.
+topic is derived from the task at read time. A move emits a departure `task_updated` under
+the old topic, an arrival `task_updated` under the new topic and a `topic_updated` for the
+new topic (§2.8); only the destination topic's `last_activity_at` advances (§2.3). A no-op
+update (all supplied values already equal) succeeds and emits no change. `404 not_found`
+for a missing task or target topic.
 
 **`task_archive`** — `POST /tasks/{task_id}/archive` — Law 1. Body: `idempotency_key`,
 `archived` (boolean). Response `Task`. Never changes `status`. Setting the value it already
@@ -500,19 +540,22 @@ Returns `MessagePage` (`messages`, `next_cursor`).
 
 Rules: the task must exist (`404 not_found`); choice ids must be unique within the question
 (`422 validation_failed`); the task is set to `needs_input`; if the task has an open
-question, that question becomes `withdrawn` and the new question is `open`. `last_activity_at`
-advances. The operation description must carry the Docket boundary sentence from §2.6.
+question, that question becomes `withdrawn` and the new question is `open`. The task's and
+its topic's `last_activity_at` advance (§2.3, §2.4). The operation description must carry
+the Docket boundary sentence from §2.6.
 
 **`question_answer`** — `POST /questions/{question_id}/answer` — Law 1, Law 2, Law 3.
-Body: `idempotency_key`, `author`, optional `choice_id`, optional `text`. Response
-`Question` with `status` `answered` and the `answer` object.
+Body: `idempotency_key`, `author`, optional `choice_id`, optional `text` (1–4 000
+characters after trimming, not empty when supplied). Response `Question` with `status`
+`answered` and the `answer` object.
 
 Rules: the question must be `open`, else `409 question_not_open`; at least one of
 `choice_id`/`text` is required (`422 validation_failed`); `choice_id` must be one of the
 choices (`422 unknown_choice`); `text` requires `allow_free_text` (`422
 free_text_not_allowed`); the answer is recorded once; the task is set to `working`; the
-answer is appended to the task thread as a message (§2.6); `last_activity_at` advances.
-The operation description carries the Docket boundary sentence.
+answer is appended to the task thread as a message (§2.6); the task's and its topic's
+`last_activity_at` advance (§2.3, §2.4). The operation description carries the Docket
+boundary sentence.
 
 **`question_list`** — `GET /tasks/{task_id}/questions` — Law 1. Returns `QuestionList`
 ordered by `created_at`, then `id`. Includes open, answered and withdrawn questions.
@@ -552,8 +595,11 @@ Semantics:
 - `after_cursor` must be an integer `>= 0` and `<= head_cursor`; otherwise `409
   unknown_cursor` with a message telling the client to reload from a snapshot.
 - Filters apply to the change's recorded `topic_id`/`task_id`/`author_kind` at event time.
-  A client that needs the current state of a moved task re-reads it after the
-  `task_updated` change.
+  A cross-topic task move is recorded twice: the departure record carries the old
+  `topic_id`, so a filter on the old topic sees the task leave; the arrival record carries
+  the new `topic_id`, so a filter on the new topic sees it arrive and re-reads the task. A
+  `task_id` filter sees both records, which share `entity_id` and `occurred_at` and carry
+  consecutive cursors.
 
 ### 3.7 Snapshot then follow
 
@@ -631,10 +677,13 @@ review checklist for the contract and the seed of the implementation tests.
 
 1. **Round trip.** Create a folder, a topic, a task; post topic and task messages; ask and
    answer a question. Every response matches the shapes in §2; the answer appears as a
-   message in the task thread.
+   message in the task thread. An answer carrying the longest allowed label and the
+   longest allowed free text still fits the message body limit.
 2. **Idempotency.** Replay each write with the same key and body: the same response comes
    back, the entity count is unchanged, and no new change is recorded. Reuse a key with a
-   different body: `409 idempotency_key_reused`, nothing saved.
+   different body: `409 idempotency_key_reused`, nothing saved. A write that fails (`422`,
+   `413`) saves nothing and does not consume its key: correcting the body and retrying
+   with the same key succeeds.
 3. **Body limit.** A 100 KiB markdown body round-trips; a body of 102 401 bytes returns
    `413 body_too_large` and saves nothing.
 4. **Message ordering.** Two messages with equal `created_at` keep one stable order across
@@ -652,7 +701,8 @@ review checklist for the contract and the seed of the implementation tests.
    withdraws the open one.
 9. **Changes.** After 1,000 writes and a restart, replaying from a cursor yields each
    change exactly once in order; an unknown cursor returns `409 unknown_cursor`; a slow
-   reader does not block a writer.
+   reader does not block a writer; a task moved between topics appears as a departure
+   under the old topic's filter and as an arrival under the new one.
 10. **No outgoing calls.** The server binary has no HTTP/SMTP network client as a normal
     dependency; the repository CI check fails if one is added.
 
@@ -841,7 +891,7 @@ models:
   Choice:
     type: object
     additionalProperties: false
-    required: [id, label]
+    required: [id, label, description]
     properties:
       id:
         type: string
