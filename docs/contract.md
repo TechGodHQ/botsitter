@@ -10,7 +10,7 @@ fixture server can be written from this note alone.
 **Authority:** the eight design laws in [`.creed/config/context.md`](../.creed/config/context.md)
 decide what belongs in BotSitter. Each operation below names the law it rests on. Where a
 field would store a fact that Docket, Iris, Rite or Litany owns, it is not here; the
-[ownership boundaries](#7-ownership-boundaries) section says where it lives instead.
+[ownership boundaries](#5-ownership-boundaries) section says where it lives instead.
 
 The laws, by number:
 
@@ -196,8 +196,9 @@ folder changes, or an idempotent replay.
 - Its `last_activity_at` is derived at read time as the `occurred_at` of the newest change
   recorded with any `topic_id`, falling back to its own `created_at` (the service's first
   start) before the first such change. It is never stored and never the subject of a
-  change record, so it is never null, always sorts first in `topic_list` and represents
-  the service's recency.
+  change record: no change with `entity_type: topic` and its id is ever emitted, including
+  for a task move whose destination is `everything` (§2.8). It is therefore never null,
+  always sorts first in `topic_list` and represents the service's recency.
 - Tasks and messages may live in it like any other topic.
 
 ### 2.4 Task
@@ -359,8 +360,13 @@ Rules:
 - The one exception to one record per entity is a cross-topic task move: it emits two
   `task_updated` changes for the same task, one with the old `topic_id` (the departure) and
   one with the new `topic_id` (the arrival), in the same transaction with consecutive
-  cursors and the same `occurred_at`. It also emits `topic_updated` for the destination
-  topic because that topic's `last_activity_at` advanced, and none for the old topic.
+  cursors and the same `occurred_at`. When the destination is an ordinary topic, the move
+  also emits `topic_updated` for that topic because its `last_activity_at` advanced, and
+  none for the old topic. When the destination is the built-in `everything` topic, the
+  move emits no `topic_updated`: `everything` is never the subject of a change record
+  (§2.3), and the arrival `task_updated` already carries the built-in `topic_id` and
+  advances its derived `last_activity_at`, because that record is itself a change
+  recorded with a `topic_id`.
 - An idempotent replay emits no change.
 
 ## 3. Operations
@@ -486,8 +492,9 @@ and at least one of `title`, `urgent`, `important`, `status`, `topic_id`. Respon
 `status` may be any of the four values (a `done` task can be reopened); an unknown status
 is `422 validation_failed`. `topic_id` moves the task; its messages follow because their
 topic is derived from the task at read time. A move emits a departure `task_updated` under
-the old topic, an arrival `task_updated` under the new topic and a `topic_updated` for the
-new topic (§2.8); only the destination topic's `last_activity_at` advances (§2.3). A no-op
+the old topic, an arrival `task_updated` under the new topic and, unless the destination is
+the built-in `everything` topic, a `topic_updated` for the new topic (§2.3, §2.8); only the
+destination topic's `last_activity_at` advances (§2.3). A no-op
 update (all supplied values already equal) succeeds and emits no change. `404 not_found`
 for a missing task or target topic.
 
@@ -692,7 +699,8 @@ review checklist for the contract and the seed of the implementation tests.
    works alone and combined across two pages; `counts.topic` and `counts.all` are correct
    in one call; archived tasks and tasks of archived topics are absent by default.
 6. **`everything`.** It exists on first start, lists first, and rename/move/archive attempts
-   return `409 builtin_topic_immutable`.
+   return `409 builtin_topic_immutable`. A task moved into it arrives through the arrival
+   `task_updated`; no change with `entity_type: topic` and its id is ever emitted.
 7. **Folders.** Deleting a folder leaves its topics unfiled; reorder is atomic and rejects a
    set that is not exactly the existing folders.
 8. **Questions.** A second answer returns `409 question_not_open` and changes nothing; an
