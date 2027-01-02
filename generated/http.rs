@@ -3,7 +3,8 @@
 
 use std::collections::BTreeMap;
 
-use axum::{extract::{State, Query}, response::Response, routing::{get}, Router};
+use axum::{extract::{State, Path, Query}, response::Response, routing::{get, post}, Router};
+use axum::Json;
 use serde_json::Value;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,6 +23,17 @@ pub struct GeneratedOperationInput {
 
 pub const GENERATED_ROUTES: &[GeneratedRoute] = &[
     GeneratedRoute { name: "botsitter_info", method: "GET", path: "/info" },
+    GeneratedRoute { name: "folder_list", method: "GET", path: "/folders" },
+    GeneratedRoute { name: "folder_create", method: "POST", path: "/folders" },
+    GeneratedRoute { name: "folder_rename", method: "POST", path: "/folders/{folder_id}/rename" },
+    GeneratedRoute { name: "folder_reorder", method: "POST", path: "/folders/reorder" },
+    GeneratedRoute { name: "folder_delete", method: "POST", path: "/folders/{folder_id}/delete" },
+    GeneratedRoute { name: "topic_list", method: "GET", path: "/topics" },
+    GeneratedRoute { name: "topic_get", method: "GET", path: "/topics/{topic_id}" },
+    GeneratedRoute { name: "topic_create", method: "POST", path: "/topics" },
+    GeneratedRoute { name: "topic_rename", method: "POST", path: "/topics/{topic_id}/rename" },
+    GeneratedRoute { name: "topic_move", method: "POST", path: "/topics/{topic_id}/move" },
+    GeneratedRoute { name: "topic_archive", method: "POST", path: "/topics/{topic_id}/archive" },
 ];
 
 /// Declared input names for one generated operation.
@@ -36,6 +48,17 @@ pub struct GeneratedInputNames {
 /// Every generated HTTP operation and the inputs it declares.
 pub const GENERATED_INPUT_NAMES: &[GeneratedInputNames] = &[
     GeneratedInputNames { name: "botsitter_info", path: &[], query: &[], body: &[] },
+    GeneratedInputNames { name: "folder_list", path: &[], query: &[], body: &[] },
+    GeneratedInputNames { name: "folder_create", path: &[], query: &[], body: &["idempotency_key", "name"] },
+    GeneratedInputNames { name: "folder_rename", path: &["folder_id"], query: &[], body: &["idempotency_key", "name"] },
+    GeneratedInputNames { name: "folder_reorder", path: &[], query: &[], body: &["idempotency_key", "folder_ids"] },
+    GeneratedInputNames { name: "folder_delete", path: &["folder_id"], query: &[], body: &["idempotency_key"] },
+    GeneratedInputNames { name: "topic_list", path: &[], query: &["archived"], body: &[] },
+    GeneratedInputNames { name: "topic_get", path: &["topic_id"], query: &[], body: &[] },
+    GeneratedInputNames { name: "topic_create", path: &[], query: &[], body: &["idempotency_key", "name", "folder_id"] },
+    GeneratedInputNames { name: "topic_rename", path: &["topic_id"], query: &[], body: &["idempotency_key", "name"] },
+    GeneratedInputNames { name: "topic_move", path: &["topic_id"], query: &[], body: &["idempotency_key", "folder_id"] },
+    GeneratedInputNames { name: "topic_archive", path: &["topic_id"], query: &[], body: &["idempotency_key", "archived"] },
 ];
 
 /// Look up the declared input names for one operation.
@@ -98,6 +121,17 @@ pub fn reject_undeclared_body(
 pub fn generated_router() -> Router<crate::AppState> {
     Router::new()
         .route("/info", get(botsitter_info))
+        .route("/folders", get(folder_list))
+        .route("/folders", post(folder_create))
+        .route("/folders/{folder_id}/rename", post(folder_rename))
+        .route("/folders/reorder", post(folder_reorder))
+        .route("/folders/{folder_id}/delete", post(folder_delete))
+        .route("/topics", get(topic_list))
+        .route("/topics/{topic_id}", get(topic_get))
+        .route("/topics", post(topic_create))
+        .route("/topics/{topic_id}/rename", post(topic_rename))
+        .route("/topics/{topic_id}/move", post(topic_move))
+        .route("/topics/{topic_id}/archive", post(topic_archive))
 }
 
 async fn botsitter_info(
@@ -115,6 +149,264 @@ async fn botsitter_info(
             path: BTreeMap::new(),
             query,
             body: Value::Null,
+        },
+    )
+    .await
+}
+
+async fn folder_list(
+    State(state): State<crate::AppState>,
+    Query(query): Query<BTreeMap<String, String>>,
+) -> Response {
+    let input_names = declared_input_names("folder_list").expect("generated operation input names are present");
+    if let Some(response) = reject_undeclared_query(&input_names, &query) {
+        return response;
+    }
+    crate::execute_operation_http(
+        &state,
+        "folder_list",
+        GeneratedOperationInput {
+            path: BTreeMap::new(),
+            query,
+            body: Value::Null,
+        },
+    )
+    .await
+}
+
+async fn folder_create(
+    State(state): State<crate::AppState>,
+    Query(query): Query<BTreeMap<String, String>>,
+    Json(body): Json<Value>,
+) -> Response {
+    let input_names = declared_input_names("folder_create").expect("generated operation input names are present");
+    if let Some(response) = reject_undeclared_query(&input_names, &query) {
+        return response;
+    }
+    if let Some(response) = reject_undeclared_body(&input_names, &body) {
+        return response;
+    }
+    crate::execute_operation_http(
+        &state,
+        "folder_create",
+        GeneratedOperationInput {
+            path: BTreeMap::new(),
+            query,
+            body,
+        },
+    )
+    .await
+}
+
+async fn folder_rename(
+    State(state): State<crate::AppState>,
+    Path(path): Path<BTreeMap<String, String>>,
+    Query(query): Query<BTreeMap<String, String>>,
+    Json(body): Json<Value>,
+) -> Response {
+    let input_names = declared_input_names("folder_rename").expect("generated operation input names are present");
+    if let Some(response) = reject_undeclared_query(&input_names, &query) {
+        return response;
+    }
+    if let Some(response) = reject_undeclared_body(&input_names, &body) {
+        return response;
+    }
+    crate::execute_operation_http(
+        &state,
+        "folder_rename",
+        GeneratedOperationInput {
+            path,
+            query,
+            body,
+        },
+    )
+    .await
+}
+
+async fn folder_reorder(
+    State(state): State<crate::AppState>,
+    Query(query): Query<BTreeMap<String, String>>,
+    Json(body): Json<Value>,
+) -> Response {
+    let input_names = declared_input_names("folder_reorder").expect("generated operation input names are present");
+    if let Some(response) = reject_undeclared_query(&input_names, &query) {
+        return response;
+    }
+    if let Some(response) = reject_undeclared_body(&input_names, &body) {
+        return response;
+    }
+    crate::execute_operation_http(
+        &state,
+        "folder_reorder",
+        GeneratedOperationInput {
+            path: BTreeMap::new(),
+            query,
+            body,
+        },
+    )
+    .await
+}
+
+async fn folder_delete(
+    State(state): State<crate::AppState>,
+    Path(path): Path<BTreeMap<String, String>>,
+    Query(query): Query<BTreeMap<String, String>>,
+    Json(body): Json<Value>,
+) -> Response {
+    let input_names = declared_input_names("folder_delete").expect("generated operation input names are present");
+    if let Some(response) = reject_undeclared_query(&input_names, &query) {
+        return response;
+    }
+    if let Some(response) = reject_undeclared_body(&input_names, &body) {
+        return response;
+    }
+    crate::execute_operation_http(
+        &state,
+        "folder_delete",
+        GeneratedOperationInput {
+            path,
+            query,
+            body,
+        },
+    )
+    .await
+}
+
+async fn topic_list(
+    State(state): State<crate::AppState>,
+    Query(query): Query<BTreeMap<String, String>>,
+) -> Response {
+    let input_names = declared_input_names("topic_list").expect("generated operation input names are present");
+    if let Some(response) = reject_undeclared_query(&input_names, &query) {
+        return response;
+    }
+    crate::execute_operation_http(
+        &state,
+        "topic_list",
+        GeneratedOperationInput {
+            path: BTreeMap::new(),
+            query,
+            body: Value::Null,
+        },
+    )
+    .await
+}
+
+async fn topic_get(
+    State(state): State<crate::AppState>,
+    Path(path): Path<BTreeMap<String, String>>,
+    Query(query): Query<BTreeMap<String, String>>,
+) -> Response {
+    let input_names = declared_input_names("topic_get").expect("generated operation input names are present");
+    if let Some(response) = reject_undeclared_query(&input_names, &query) {
+        return response;
+    }
+    crate::execute_operation_http(
+        &state,
+        "topic_get",
+        GeneratedOperationInput {
+            path,
+            query,
+            body: Value::Null,
+        },
+    )
+    .await
+}
+
+async fn topic_create(
+    State(state): State<crate::AppState>,
+    Query(query): Query<BTreeMap<String, String>>,
+    Json(body): Json<Value>,
+) -> Response {
+    let input_names = declared_input_names("topic_create").expect("generated operation input names are present");
+    if let Some(response) = reject_undeclared_query(&input_names, &query) {
+        return response;
+    }
+    if let Some(response) = reject_undeclared_body(&input_names, &body) {
+        return response;
+    }
+    crate::execute_operation_http(
+        &state,
+        "topic_create",
+        GeneratedOperationInput {
+            path: BTreeMap::new(),
+            query,
+            body,
+        },
+    )
+    .await
+}
+
+async fn topic_rename(
+    State(state): State<crate::AppState>,
+    Path(path): Path<BTreeMap<String, String>>,
+    Query(query): Query<BTreeMap<String, String>>,
+    Json(body): Json<Value>,
+) -> Response {
+    let input_names = declared_input_names("topic_rename").expect("generated operation input names are present");
+    if let Some(response) = reject_undeclared_query(&input_names, &query) {
+        return response;
+    }
+    if let Some(response) = reject_undeclared_body(&input_names, &body) {
+        return response;
+    }
+    crate::execute_operation_http(
+        &state,
+        "topic_rename",
+        GeneratedOperationInput {
+            path,
+            query,
+            body,
+        },
+    )
+    .await
+}
+
+async fn topic_move(
+    State(state): State<crate::AppState>,
+    Path(path): Path<BTreeMap<String, String>>,
+    Query(query): Query<BTreeMap<String, String>>,
+    Json(body): Json<Value>,
+) -> Response {
+    let input_names = declared_input_names("topic_move").expect("generated operation input names are present");
+    if let Some(response) = reject_undeclared_query(&input_names, &query) {
+        return response;
+    }
+    if let Some(response) = reject_undeclared_body(&input_names, &body) {
+        return response;
+    }
+    crate::execute_operation_http(
+        &state,
+        "topic_move",
+        GeneratedOperationInput {
+            path,
+            query,
+            body,
+        },
+    )
+    .await
+}
+
+async fn topic_archive(
+    State(state): State<crate::AppState>,
+    Path(path): Path<BTreeMap<String, String>>,
+    Query(query): Query<BTreeMap<String, String>>,
+    Json(body): Json<Value>,
+) -> Response {
+    let input_names = declared_input_names("topic_archive").expect("generated operation input names are present");
+    if let Some(response) = reject_undeclared_query(&input_names, &query) {
+        return response;
+    }
+    if let Some(response) = reject_undeclared_body(&input_names, &body) {
+        return response;
+    }
+    crate::execute_operation_http(
+        &state,
+        "topic_archive",
+        GeneratedOperationInput {
+            path,
+            query,
+            body,
         },
     )
     .await

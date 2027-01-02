@@ -10,10 +10,10 @@ use std::{
 };
 
 use axum::{http::StatusCode, response::IntoResponse, Router};
-use botsitter_core::BotsitterInfo;
-use botsitter_store::Store;
+use botsitter_core::{normalize_name, valid_idempotency_key, FolderList, TopicList};
+use botsitter_store::{Store, StoreError, WriteMeta, WriteOutcome};
 use clap::Parser;
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 pub mod generated {
     include!("../../../generated/http.rs");
@@ -55,18 +55,23 @@ impl AppState {
     }
 
     fn store(&self) -> Result<std::sync::MutexGuard<'_, Store>, OperationError> {
-        self.store.lock().map_err(|_| bad("store lock poisoned"))
+        self.store
+            .lock()
+            .map_err(|_| internal("store lock poisoned"))
     }
 }
 
-/// Typed operation error carrying an HTTP status so every surface reports the
-/// same status/message pair.
+/// Typed operation error carrying the contract error envelope.
 #[derive(Debug)]
 pub struct OperationError {
     /// HTTP status used by the HTTP surface.
     pub status: StatusCode,
+    /// Stable machine-readable contract code.
+    pub code: &'static str,
     /// Human-readable message used on all surfaces.
     pub message: String,
+    /// Request field at fault, when one field is to blame.
+    pub field: Option<&'static str>,
 }
 
 impl std::fmt::Display for OperationError {
@@ -77,17 +82,190 @@ impl std::fmt::Display for OperationError {
 
 impl std::error::Error for OperationError {}
 
-fn bad(message: impl Into<String>) -> OperationError {
+fn validation(field: &'static str, message: impl Into<String>) -> OperationError {
     OperationError {
-        status: StatusCode::BAD_REQUEST,
+        status: StatusCode::UNPROCESSABLE_ENTITY,
+        code: "validation_failed",
         message: message.into(),
+        field: Some(field),
     }
 }
 
-fn store_error(error: botsitter_store::StoreError) -> OperationError {
+fn not_found(entity: &'static str) -> OperationError {
+    OperationError {
+        status: StatusCode::NOT_FOUND,
+        code: "not_found",
+        message: format!("{entity} not found"),
+        field: None,
+    }
+}
+
+fn builtin_immutable() -> OperationError {
+    OperationError {
+        status: StatusCode::CONFLICT,
+        code: "builtin_topic_immutable",
+        message: "the built-in everything topic cannot be renamed, moved or archived".to_owned(),
+        field: None,
+    }
+}
+
+fn idempotency_key_reused() -> OperationError {
+    OperationError {
+        status: StatusCode::CONFLICT,
+        code: "idempotency_key_reused",
+        message: "idempotency_key was already used with a different request".to_owned(),
+        field: Some("idempotency_key"),
+    }
+}
+
+fn internal(message: impl Into<String>) -> OperationError {
     OperationError {
         status: StatusCode::INTERNAL_SERVER_ERROR,
-        message: error.to_string(),
+        code: "internal",
+        message: message.into(),
+        field: None,
+    }
+}
+
+fn store_error(error: StoreError) -> OperationError {
+    match error {
+        StoreError::Sqlite(error) => internal(format!("sqlite: {error}")),
+        StoreError::Json(error) => internal(format!("json: {error}")),
+        StoreError::NotFound(entity) => not_found(entity),
+        StoreError::BuiltinTopicImmutable => builtin_immutable(),
+        StoreError::ValidationFailed { field, message } => validation(field, message),
+        StoreError::IdempotencyKeyReused => idempotency_key_reused(),
+    }
+}
+
+fn json<T: serde::Serialize>(value: T) -> Result<Value, OperationError> {
+    serde_json::to_value(value)
+        .map_err(|error| internal(format!("cannot serialize response: {error}")))
+}
+
+/// Timestamp the contract uses for rows and change records.
+fn now() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+fn body_object(
+    input: &generated::GeneratedOperationInput,
+) -> Result<&Map<String, Value>, OperationError> {
+    input
+        .body
+        .as_object()
+        .ok_or_else(|| internal("operation body must be a JSON object"))
+}
+
+fn required_body_string<'a>(
+    body: &'a Map<String, Value>,
+    field: &'static str,
+) -> Result<&'a str, OperationError> {
+    match body.get(field) {
+        Some(Value::String(value)) => Ok(value),
+        Some(_) => Err(validation(field, format!("{field} must be a string"))),
+        None => Err(validation(field, format!("{field} is required"))),
+    }
+}
+
+fn required_body_bool(
+    body: &Map<String, Value>,
+    field: &'static str,
+) -> Result<bool, OperationError> {
+    match body.get(field) {
+        Some(Value::Bool(value)) => Ok(*value),
+        Some(_) => Err(validation(field, format!("{field} must be a boolean"))),
+        None => Err(validation(field, format!("{field} is required"))),
+    }
+}
+
+fn folder_id_value(
+    body: &Map<String, Value>,
+    field: &'static str,
+) -> Result<Option<String>, OperationError> {
+    match body.get(field) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(value)) => Ok(Some(value.clone())),
+        Some(_) => Err(validation(
+            field,
+            format!("{field} must be a uuid string or null"),
+        )),
+    }
+}
+
+fn required_folder_id(body: &Map<String, Value>) -> Result<Option<String>, OperationError> {
+    if !body.contains_key("folder_id") {
+        return Err(validation("folder_id", "folder_id is required"));
+    }
+    folder_id_value(body, "folder_id")
+}
+
+fn required_string_array(
+    body: &Map<String, Value>,
+    field: &'static str,
+) -> Result<Vec<String>, OperationError> {
+    let Some(value) = body.get(field) else {
+        return Err(validation(field, format!("{field} is required")));
+    };
+    let Some(items) = value.as_array() else {
+        return Err(validation(
+            field,
+            format!("{field} must be an array of strings"),
+        ));
+    };
+    items
+        .iter()
+        .map(|item| {
+            item.as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| validation(field, format!("{field} must contain only strings")))
+        })
+        .collect()
+}
+
+fn required_path<'a>(
+    input: &'a generated::GeneratedOperationInput,
+    name: &'static str,
+) -> Result<&'a str, OperationError> {
+    input
+        .path
+        .get(name)
+        .map(String::as_str)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| internal(format!("missing path parameter: {name}")))
+}
+
+fn write_meta(
+    operation: &'static str,
+    body: &Map<String, Value>,
+    canonical_body: Map<String, Value>,
+    path: &BTreeMap<String, String>,
+) -> Result<WriteMeta, OperationError> {
+    let key = required_body_string(body, "idempotency_key")?;
+    if !valid_idempotency_key(key) {
+        return Err(validation(
+            "idempotency_key",
+            "idempotency_key must be 1-128 visible ASCII characters",
+        ));
+    }
+    let canonical_request = serde_json::json!({
+        "operation": operation,
+        "path": path,
+        "body": Value::Object(canonical_body),
+    })
+    .to_string();
+    Ok(WriteMeta {
+        operation,
+        idempotency_key: key.to_owned(),
+        canonical_request,
+        occurred_at: now(),
+    })
+}
+
+fn write_outcome<T: serde::Serialize>(outcome: WriteOutcome<T>) -> Result<Value, OperationError> {
+    match outcome {
+        WriteOutcome::Done(value) => json(value),
+        WriteOutcome::Replayed(value) => Ok(value),
     }
 }
 
@@ -95,26 +273,164 @@ fn store_error(error: botsitter_store::StoreError) -> OperationError {
 ///
 /// # Errors
 ///
-/// Returns [`OperationError`] for unknown operations or store failures.
-#[allow(clippy::unused_async)]
+/// Returns [`OperationError`] for invalid inputs, missing entities, contract
+/// conflicts or store failures.
 pub async fn execute_operation(
     state: &AppState,
     operation: &str,
-    _input: generated::GeneratedOperationInput,
+    input: generated::GeneratedOperationInput,
 ) -> Result<Value, OperationError> {
     match operation {
         "botsitter_info" => {
             let store = state.store()?;
             store.check().map_err(store_error)?;
-            let info = BotsitterInfo::current(env!("CARGO_PKG_VERSION"));
-            serde_json::to_value(info)
-                .map_err(|error| bad(format!("cannot serialize response: {error}")))
+            json(botsitter_core::BotsitterInfo::current(env!(
+                "CARGO_PKG_VERSION"
+            )))
         }
-        other => Err(bad(format!("unknown operation: {other}"))),
+        "folder_list" => {
+            let store = state.store()?;
+            let folders = store.folder_list().map_err(store_error)?;
+            json(FolderList { folders })
+        }
+        "folder_create" => {
+            let body = body_object(&input)?;
+            let name = normalize_name(required_body_string(body, "name")?)
+                .map_err(|message| validation("name", message))?;
+            let mut canonical = Map::new();
+            canonical.insert("name".to_owned(), Value::String(name.clone()));
+            let meta = write_meta("folder_create", body, canonical, &input.path)?;
+            let mut store = state.store()?;
+            let outcome = store.folder_create(meta, &name).map_err(store_error)?;
+            write_outcome(outcome)
+        }
+        "folder_rename" => {
+            let folder_id = required_path(&input, "folder_id")?.to_owned();
+            let body = body_object(&input)?;
+            let name = normalize_name(required_body_string(body, "name")?)
+                .map_err(|message| validation("name", message))?;
+            let mut canonical = Map::new();
+            canonical.insert("name".to_owned(), Value::String(name.clone()));
+            let meta = write_meta("folder_rename", body, canonical, &input.path)?;
+            let mut store = state.store()?;
+            let outcome = store
+                .folder_rename(meta, &folder_id, &name)
+                .map_err(store_error)?;
+            write_outcome(outcome)
+        }
+        "folder_reorder" => {
+            let body = body_object(&input)?;
+            let folder_ids = required_string_array(body, "folder_ids")?;
+            let mut canonical = Map::new();
+            canonical.insert(
+                "folder_ids".to_owned(),
+                Value::Array(
+                    folder_ids
+                        .iter()
+                        .map(|id| Value::String(id.clone()))
+                        .collect(),
+                ),
+            );
+            let meta = write_meta("folder_reorder", body, canonical, &input.path)?;
+            let mut store = state.store()?;
+            let outcome = store
+                .folder_reorder(meta, &folder_ids)
+                .map_err(store_error)?;
+            write_outcome(outcome)
+        }
+        "folder_delete" => {
+            let folder_id = required_path(&input, "folder_id")?.to_owned();
+            let body = body_object(&input)?;
+            let meta = write_meta("folder_delete", body, Map::new(), &input.path)?;
+            let mut store = state.store()?;
+            let outcome = store.folder_delete(meta, &folder_id).map_err(store_error)?;
+            write_outcome(outcome)
+        }
+        "topic_list" => {
+            let archived = match input.query.get("archived").map(String::as_str) {
+                None | Some("false") => false,
+                Some("true") => true,
+                Some(_) => {
+                    return Err(validation("archived", "archived must be true or false"));
+                }
+            };
+            let store = state.store()?;
+            let topics = store.topic_list(archived).map_err(store_error)?;
+            json(TopicList { topics })
+        }
+        "topic_get" => {
+            let topic_id = required_path(&input, "topic_id")?.to_owned();
+            let store = state.store()?;
+            let topic = store.topic_get(&topic_id).map_err(store_error)?;
+            json(topic)
+        }
+        "topic_create" => {
+            let body = body_object(&input)?;
+            let name = normalize_name(required_body_string(body, "name")?)
+                .map_err(|message| validation("name", message))?;
+            let folder_id = folder_id_value(body, "folder_id")?;
+            let mut canonical = Map::new();
+            canonical.insert("name".to_owned(), Value::String(name.clone()));
+            canonical.insert(
+                "folder_id".to_owned(),
+                folder_id.clone().map_or(Value::Null, Value::String),
+            );
+            let meta = write_meta("topic_create", body, canonical, &input.path)?;
+            let mut store = state.store()?;
+            let outcome = store
+                .topic_create(meta, &name, folder_id)
+                .map_err(store_error)?;
+            write_outcome(outcome)
+        }
+        "topic_rename" => {
+            let topic_id = required_path(&input, "topic_id")?.to_owned();
+            let body = body_object(&input)?;
+            let name = normalize_name(required_body_string(body, "name")?)
+                .map_err(|message| validation("name", message))?;
+            let mut canonical = Map::new();
+            canonical.insert("name".to_owned(), Value::String(name.clone()));
+            let meta = write_meta("topic_rename", body, canonical, &input.path)?;
+            let mut store = state.store()?;
+            let outcome = store
+                .topic_rename(meta, &topic_id, &name)
+                .map_err(store_error)?;
+            write_outcome(outcome)
+        }
+        "topic_move" => {
+            let topic_id = required_path(&input, "topic_id")?.to_owned();
+            let body = body_object(&input)?;
+            let folder_id = required_folder_id(body)?;
+            let mut canonical = Map::new();
+            canonical.insert(
+                "folder_id".to_owned(),
+                folder_id.clone().map_or(Value::Null, Value::String),
+            );
+            let meta = write_meta("topic_move", body, canonical, &input.path)?;
+            let mut store = state.store()?;
+            let outcome = store
+                .topic_move(meta, &topic_id, folder_id)
+                .map_err(store_error)?;
+            write_outcome(outcome)
+        }
+        "topic_archive" => {
+            let topic_id = required_path(&input, "topic_id")?.to_owned();
+            let body = body_object(&input)?;
+            let archived = required_body_bool(body, "archived")?;
+            let mut canonical = Map::new();
+            canonical.insert("archived".to_owned(), Value::Bool(archived));
+            let meta = write_meta("topic_archive", body, canonical, &input.path)?;
+            let mut store = state.store()?;
+            let outcome = store
+                .topic_archive(meta, &topic_id, archived)
+                .map_err(store_error)?;
+            write_outcome(outcome)
+        }
+        other => Err(internal(format!("unknown operation: {other}"))),
     }
 }
 
-/// HTTP adapter: run the operation and map typed errors to status codes.
+/// HTTP adapter: run the operation and map typed errors to the contract
+/// error envelope.
 pub async fn execute_operation_http(
     state: &AppState,
     operation: &str,
@@ -122,11 +438,20 @@ pub async fn execute_operation_http(
 ) -> axum::response::Response {
     match execute_operation(state, operation, input).await {
         Ok(value) => axum::Json(value).into_response(),
-        Err(error) => (
-            error.status,
-            axum::Json(serde_json::json!({ "error": error.message })),
-        )
-            .into_response(),
+        Err(error) => {
+            let mut body = Map::new();
+            body.insert("code".to_owned(), Value::String(error.code.to_owned()));
+            body.insert("message".to_owned(), Value::String(error.message));
+            if let Some(field) = error.field {
+                body.insert("field".to_owned(), Value::String(field.to_owned()));
+            }
+            body.insert("details".to_owned(), Value::Null);
+            (
+                error.status,
+                axum::Json(serde_json::json!({ "error": body })),
+            )
+                .into_response()
+        }
     }
 }
 
@@ -156,7 +481,7 @@ pub async fn dispatch_mcp_tool(
     };
     let mut path = BTreeMap::new();
     let mut query = BTreeMap::new();
-    let mut body_map = serde_json::Map::new();
+    let mut body_map = Map::new();
     let op_locations = locations
         .as_object()
         .and_then(|object| object.get(&name))
@@ -247,7 +572,7 @@ pub async fn run_cli() -> anyhow::Result<()> {
         .ok_or_else(|| anyhow::anyhow!("missing generated parameter locations for {operation}"))?;
     let mut path = BTreeMap::new();
     let mut query = BTreeMap::new();
-    let mut body = serde_json::Map::new();
+    let mut body = Map::new();
     for (key, location) in locations {
         let param = params.get(key).cloned().unwrap_or(Value::Null);
         match location.as_str() {
@@ -353,6 +678,40 @@ mod tests {
         serde_json::from_slice(&bytes).expect("JSON response")
     }
 
+    async fn call(state: &AppState, operation: &str, body: Value) -> Result<Value, OperationError> {
+        execute_operation(
+            state,
+            operation,
+            generated::GeneratedOperationInput {
+                path: BTreeMap::new(),
+                query: BTreeMap::new(),
+                body,
+            },
+        )
+        .await
+    }
+
+    async fn call_path(
+        state: &AppState,
+        operation: &str,
+        name: &str,
+        id: &str,
+        body: Value,
+    ) -> Result<Value, OperationError> {
+        let mut path = BTreeMap::new();
+        path.insert(name.to_owned(), id.to_owned());
+        execute_operation(
+            state,
+            operation,
+            generated::GeneratedOperationInput {
+                path,
+                query: BTreeMap::new(),
+                body,
+            },
+        )
+        .await
+    }
+
     #[tokio::test]
     async fn dispatcher_answers_botsitter_info() {
         let state = AppState::in_memory().expect("state");
@@ -399,6 +758,7 @@ mod tests {
         let list = body_json(list).await;
         let tools = list["result"]["tools"].as_array().expect("tools array");
         assert!(tools.iter().any(|tool| tool["name"] == "botsitter_info"));
+        assert!(tools.iter().any(|tool| tool["name"] == "topic_list"));
 
         let call = app
             .oneshot(mcp_request("tools/call", Some("botsitter_info")))
@@ -411,5 +771,386 @@ mod tests {
             call["result"]["structuredContent"]["outgoing_network_calls"],
             false
         );
+    }
+
+    #[tokio::test]
+    async fn everything_lists_first_and_is_immutable() {
+        let state = AppState::in_memory().expect("state");
+        let topics = call(&state, "topic_list", Value::Null).await.expect("list");
+        let first = &topics["topics"][0];
+        assert_eq!(first["id"], botsitter_core::EVERYTHING_TOPIC_ID);
+        assert_eq!(first["name"], "everything");
+        assert!(first["folder_id"].is_null());
+        assert!(first["archived_at"].is_null());
+
+        for (operation, body) in [
+            (
+                "topic_rename",
+                json!({"idempotency_key": "k1", "name": "renamed"}),
+            ),
+            (
+                "topic_move",
+                json!({"idempotency_key": "k2", "folder_id": null}),
+            ),
+            (
+                "topic_archive",
+                json!({"idempotency_key": "k3", "archived": true}),
+            ),
+        ] {
+            let error = call_path(
+                &state,
+                operation,
+                "topic_id",
+                botsitter_core::EVERYTHING_TOPIC_ID,
+                body,
+            )
+            .await
+            .expect_err("everything is immutable");
+            assert_eq!(error.status, StatusCode::CONFLICT);
+            assert_eq!(error.code, "builtin_topic_immutable");
+        }
+    }
+
+    #[tokio::test]
+    async fn folder_delete_leaves_its_topics_unfiled() {
+        let state = AppState::in_memory().expect("state");
+        let folder = call(
+            &state,
+            "folder_create",
+            json!({"idempotency_key": "f1", "name": "Work"}),
+        )
+        .await
+        .expect("folder");
+        let folder_id = folder["id"].as_str().expect("folder id").to_owned();
+        let topic = call(
+            &state,
+            "topic_create",
+            json!({"idempotency_key": "t1", "name": "Planning", "folder_id": folder_id}),
+        )
+        .await
+        .expect("topic");
+        let topic_id = topic["id"].as_str().expect("topic id").to_owned();
+        assert_eq!(topic["folder_id"], folder_id);
+
+        call_path(
+            &state,
+            "folder_delete",
+            "folder_id",
+            &folder_id,
+            json!({"idempotency_key": "f2"}),
+        )
+        .await
+        .expect("delete");
+
+        let reloaded = call_path(&state, "topic_get", "topic_id", &topic_id, Value::Null)
+            .await
+            .expect("topic after delete");
+        assert!(reloaded["folder_id"].is_null());
+        let folders = call(&state, "folder_list", Value::Null)
+            .await
+            .expect("folders");
+        assert_eq!(folders["folders"].as_array().expect("array").len(), 0);
+    }
+
+    #[tokio::test]
+    async fn topic_list_hides_archived_unless_asked() {
+        let state = AppState::in_memory().expect("state");
+        let topic = call(
+            &state,
+            "topic_create",
+            json!({"idempotency_key": "t1", "name": "Archive me"}),
+        )
+        .await
+        .expect("topic");
+        let topic_id = topic["id"].as_str().expect("topic id").to_owned();
+        call_path(
+            &state,
+            "topic_archive",
+            "topic_id",
+            &topic_id,
+            json!({"idempotency_key": "a1", "archived": true}),
+        )
+        .await
+        .expect("archive");
+
+        let visible = call(&state, "topic_list", Value::Null)
+            .await
+            .expect("visible");
+        assert!(visible["topics"]
+            .as_array()
+            .expect("topics")
+            .iter()
+            .all(|topic| topic["id"] != topic_id.as_str()));
+        let all = execute_operation(
+            &state,
+            "topic_list",
+            generated::GeneratedOperationInput {
+                path: BTreeMap::new(),
+                query: BTreeMap::from([("archived".to_owned(), "true".to_owned())]),
+                body: Value::Null,
+            },
+        )
+        .await
+        .expect("all");
+        let archived = all["topics"]
+            .as_array()
+            .expect("topics")
+            .iter()
+            .find(|topic| topic["id"] == topic_id.as_str())
+            .expect("archived topic is listed");
+        assert!(archived["archived_at"].is_string());
+
+        call_path(
+            &state,
+            "topic_archive",
+            "topic_id",
+            &topic_id,
+            json!({"idempotency_key": "a2", "archived": false}),
+        )
+        .await
+        .expect("bring back");
+        let visible = call(&state, "topic_list", Value::Null)
+            .await
+            .expect("visible again");
+        assert!(visible["topics"]
+            .as_array()
+            .expect("topics")
+            .iter()
+            .any(|topic| topic["id"] == topic_id.as_str()));
+    }
+
+    #[tokio::test]
+    async fn writes_replay_by_key_and_reject_reuse_with_a_different_request() {
+        let state = AppState::in_memory().expect("state");
+        let body = json!({"idempotency_key": "same", "name": "Work"});
+        let first = call(&state, "folder_create", body.clone())
+            .await
+            .expect("first");
+        let replay = call(&state, "folder_create", body).await.expect("replay");
+        assert_eq!(first["id"], replay["id"]);
+        let folders = call(&state, "folder_list", Value::Null)
+            .await
+            .expect("folders");
+        assert_eq!(folders["folders"].as_array().expect("folders").len(), 1);
+
+        let error = call(
+            &state,
+            "folder_create",
+            json!({"idempotency_key": "same", "name": "Other"}),
+        )
+        .await
+        .expect_err("key reuse");
+        assert_eq!(error.status, StatusCode::CONFLICT);
+        assert_eq!(error.code, "idempotency_key_reused");
+        let folders = call(&state, "folder_list", Value::Null)
+            .await
+            .expect("folders");
+        assert_eq!(folders["folders"].as_array().expect("folders").len(), 1);
+    }
+
+    #[tokio::test]
+    async fn state_survives_a_restart() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("botsitter.sqlite");
+        let topic_id;
+        let folder_id;
+        {
+            let state = AppState::open(&path).expect("state");
+            let folder = call(
+                &state,
+                "folder_create",
+                json!({"idempotency_key": "f1", "name": "Work"}),
+            )
+            .await
+            .expect("folder");
+            folder_id = folder["id"].as_str().expect("id").to_owned();
+            let topic = call(
+                &state,
+                "topic_create",
+                json!({"idempotency_key": "t1", "name": "Planning", "folder_id": folder_id}),
+            )
+            .await
+            .expect("topic");
+            topic_id = topic["id"].as_str().expect("id").to_owned();
+        }
+        let reopened = AppState::open(&path).expect("reopen");
+        let topic = call_path(&reopened, "topic_get", "topic_id", &topic_id, Value::Null)
+            .await
+            .expect("topic after restart");
+        assert_eq!(topic["name"], "Planning");
+        let folders = call(&reopened, "folder_list", Value::Null)
+            .await
+            .expect("folders");
+        assert_eq!(folders["folders"].as_array().expect("folders").len(), 1);
+        let topics = call(&reopened, "topic_list", Value::Null)
+            .await
+            .expect("topics");
+        assert_eq!(
+            topics["topics"]
+                .as_array()
+                .expect("topics")
+                .iter()
+                .filter(|topic| topic["id"] == topic_id.as_str())
+                .count(),
+            1
+        );
+        let replay = call(
+            &reopened,
+            "folder_create",
+            json!({"idempotency_key": "f1", "name": "Work"}),
+        )
+        .await
+        .expect("durable idempotency record");
+        assert_eq!(replay["id"], folder_id);
+        let folders = call(&reopened, "folder_list", Value::Null)
+            .await
+            .expect("folders");
+        assert_eq!(folders["folders"].as_array().expect("folders").len(), 1);
+    }
+
+    #[tokio::test]
+    async fn folder_and_topic_metadata_writes_round_trip() {
+        let state = AppState::in_memory().expect("state");
+        let first = call(
+            &state,
+            "folder_create",
+            json!({"idempotency_key": "f1", "name": "First"}),
+        )
+        .await
+        .expect("first folder");
+        let second = call(
+            &state,
+            "folder_create",
+            json!({"idempotency_key": "f2", "name": "Second"}),
+        )
+        .await
+        .expect("second folder");
+        let first_id = first["id"].as_str().expect("id").to_owned();
+        let second_id = second["id"].as_str().expect("id").to_owned();
+
+        let reordered = call(
+            &state,
+            "folder_reorder",
+            json!({"idempotency_key": "f3", "folder_ids": [second_id, first_id]}),
+        )
+        .await
+        .expect("reorder");
+        assert_eq!(reordered["folders"][0]["name"], "Second");
+        assert_eq!(reordered["folders"][0]["order"], 0);
+
+        let renamed = call_path(
+            &state,
+            "folder_rename",
+            "folder_id",
+            &first_id,
+            json!({"idempotency_key": "f4", "name": "Renamed"}),
+        )
+        .await
+        .expect("rename folder");
+        assert_eq!(renamed["name"], "Renamed");
+
+        let topic = call(
+            &state,
+            "topic_create",
+            json!({"idempotency_key": "t1", "name": "Planning"}),
+        )
+        .await
+        .expect("topic");
+        let topic_id = topic["id"].as_str().expect("id").to_owned();
+        let topic = call_path(
+            &state,
+            "topic_rename",
+            "topic_id",
+            &topic_id,
+            json!({"idempotency_key": "t2", "name": "Roadmap"}),
+        )
+        .await
+        .expect("rename topic");
+        assert_eq!(topic["name"], "Roadmap");
+        let topic = call_path(
+            &state,
+            "topic_move",
+            "topic_id",
+            &topic_id,
+            json!({"idempotency_key": "t3", "folder_id": second_id}),
+        )
+        .await
+        .expect("move topic");
+        assert_eq!(topic["folder_id"], second_id);
+        let topic = call_path(
+            &state,
+            "topic_move",
+            "topic_id",
+            &topic_id,
+            json!({"idempotency_key": "t4", "folder_id": null}),
+        )
+        .await
+        .expect("unfile topic");
+        assert!(topic["folder_id"].is_null());
+    }
+
+    #[tokio::test]
+    async fn http_writes_take_a_flat_contract_body_and_errors_use_the_contract_envelope() {
+        let state = AppState::in_memory().expect("state");
+        let app = http_router(state.clone()).expect("router");
+
+        let created = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/folders")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({"idempotency_key": "w1", "name": "Work"}).to_string(),
+                    ))
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+        assert_eq!(created.status(), StatusCode::OK);
+        let folder = body_json(created).await;
+        assert_eq!(folder["name"], "Work");
+        assert_eq!(folder["order"], 0);
+
+        let rejected = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!(
+                        "/topics/{}/archive",
+                        botsitter_core::EVERYTHING_TOPIC_ID
+                    ))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({"idempotency_key": "w2", "archived": true}).to_string(),
+                    ))
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+        assert_eq!(rejected.status(), StatusCode::CONFLICT);
+        let error = body_json(rejected).await;
+        assert_eq!(error["error"]["code"], "builtin_topic_immutable");
+        assert!(error["error"]["message"].is_string());
+        assert_eq!(error["error"]["details"], Value::Null);
+
+        let undeclared = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/folders")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({"idempotency_key": "w3", "name": "X", "extra": true}).to_string(),
+                    ))
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+        assert_eq!(undeclared.status(), StatusCode::BAD_REQUEST);
+        let error = body_json(undeclared).await;
+        assert_eq!(error["error"], "undeclared input");
     }
 }

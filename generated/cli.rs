@@ -8,22 +8,173 @@ use serde::{Deserialize, Serialize};
 pub enum GeneratedCommand {
     /// Return BotSitter's identity, design-law count and no-outgoing-calls guarantee.
     BotsitterInfo(BotsitterInfoArgs),
+    /// Law 1. Return every folder ordered by order, then id.
+    FolderList(FolderListArgs),
+    /// Law 1. Create a folder at the next order position.
+    FolderCreate(FolderCreateArgs),
+    /// Law 1. Rename one folder.
+    FolderRename(FolderRenameArgs),
+    /// Law 1. Reorder the single folder list atomically; the array must be exactly the existing folder ids.
+    FolderReorder(FolderReorderArgs),
+    /// Law 1. Delete one folder; its topics stay and become unfiled.
+    FolderDelete(FolderDeleteArgs),
+    /// Law 1. List topics with everything first, then last_activity_at descending, then id.
+    TopicList(TopicListArgs),
+    /// Law 1. Return one topic.
+    TopicGet(TopicGetArgs),
+    /// Law 1. Create a long-lived topic, optionally filed in an existing folder.
+    TopicCreate(TopicCreateArgs),
+    /// Law 1. Rename one topic; the built-in everything topic is immutable.
+    TopicRename(TopicRenameArgs),
+    /// Law 1. File a topic in a folder, or unfile it with null; everything is immutable.
+    TopicMove(TopicMoveArgs),
+    /// Law 1. Set or clear a topic's archive flag; everything is immutable.
+    TopicArchive(TopicArchiveArgs),
 }
 
 impl GeneratedCommand {
     pub const fn operation_name(&self) -> &'static str {
         match self {
             Self::BotsitterInfo(_) => "botsitter_info",
+            Self::FolderList(_) => "folder_list",
+            Self::FolderCreate(_) => "folder_create",
+            Self::FolderRename(_) => "folder_rename",
+            Self::FolderReorder(_) => "folder_reorder",
+            Self::FolderDelete(_) => "folder_delete",
+            Self::TopicList(_) => "topic_list",
+            Self::TopicGet(_) => "topic_get",
+            Self::TopicCreate(_) => "topic_create",
+            Self::TopicRename(_) => "topic_rename",
+            Self::TopicMove(_) => "topic_move",
+            Self::TopicArchive(_) => "topic_archive",
         }
     }
 
     pub fn parameters_json(&self) -> serde_json::Value {
         match self {
             Self::BotsitterInfo(_args) => serde_json::json!({}),
+            Self::FolderList(_args) => serde_json::json!({}),
+            Self::FolderCreate(args) => serde_json::json!({"idempotency_key": args.idempotency_key.clone(), "name": args.name.clone()}),
+            Self::FolderRename(args) => serde_json::json!({"folder_id": args.folder_id.clone(), "idempotency_key": args.idempotency_key.clone(), "name": args.name.clone()}),
+            Self::FolderReorder(args) => serde_json::json!({"idempotency_key": args.idempotency_key.clone(), "folder_ids": args.folder_ids.clone()}),
+            Self::FolderDelete(args) => serde_json::json!({"folder_id": args.folder_id.clone(), "idempotency_key": args.idempotency_key.clone()}),
+            Self::TopicList(args) => serde_json::json!({"archived": args.archived.clone()}),
+            Self::TopicGet(args) => serde_json::json!({"topic_id": args.topic_id.clone()}),
+            Self::TopicCreate(args) => serde_json::json!({"idempotency_key": args.idempotency_key.clone(), "name": args.name.clone(), "folder_id": args.folder_id.clone()}),
+            Self::TopicRename(args) => serde_json::json!({"topic_id": args.topic_id.clone(), "idempotency_key": args.idempotency_key.clone(), "name": args.name.clone()}),
+            Self::TopicMove(args) => serde_json::json!({"topic_id": args.topic_id.clone(), "idempotency_key": args.idempotency_key.clone(), "folder_id": args.folder_id.clone()}),
+            Self::TopicArchive(args) => serde_json::json!({"topic_id": args.topic_id.clone(), "idempotency_key": args.idempotency_key.clone(), "archived": args.archived}),
         }
     }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Args)]
 pub struct BotsitterInfoArgs {
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Args)]
+pub struct FolderListArgs {
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Args)]
+pub struct FolderCreateArgs {
+    /// Opaque key identifying this write; replay returns the first result.
+    #[arg(long)]
+    pub idempotency_key: String,
+    /// Folder name, 1-200 characters after trimming.
+    #[arg(long)]
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Args)]
+pub struct FolderRenameArgs {
+    /// Folder id to rename.
+    pub folder_id: String,
+    /// Opaque key identifying this write; replay returns the first result.
+    #[arg(long)]
+    pub idempotency_key: String,
+    /// New folder name, 1-200 characters after trimming.
+    #[arg(long)]
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Args)]
+pub struct FolderReorderArgs {
+    /// Opaque key identifying this write; replay returns the first result.
+    #[arg(long)]
+    pub idempotency_key: String,
+    /// Every existing folder id, once, in the new display order.
+    #[arg(long = "folder-ids")]
+    pub folder_ids: serde_json::Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Args)]
+pub struct FolderDeleteArgs {
+    /// Folder id to delete.
+    pub folder_id: String,
+    /// Opaque key identifying this write; replay returns the first result.
+    #[arg(long)]
+    pub idempotency_key: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Args)]
+pub struct TopicListArgs {
+    /// Include archived topics when true; defaults to false.
+    #[arg(long)]
+    pub archived: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Args)]
+pub struct TopicGetArgs {
+    /// Topic id to fetch.
+    pub topic_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Args)]
+pub struct TopicCreateArgs {
+    /// Opaque key identifying this write; replay returns the first result.
+    #[arg(long)]
+    pub idempotency_key: String,
+    /// Topic name, 1-200 characters after trimming.
+    #[arg(long)]
+    pub name: String,
+    /// Existing folder id to file the topic in, or null for unfiled.
+    #[arg(long = "folder-id")]
+    pub folder_id: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Args)]
+pub struct TopicRenameArgs {
+    /// Topic id to rename.
+    pub topic_id: String,
+    /// Opaque key identifying this write; replay returns the first result.
+    #[arg(long)]
+    pub idempotency_key: String,
+    /// New topic name, 1-200 characters after trimming.
+    #[arg(long)]
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Args)]
+pub struct TopicMoveArgs {
+    /// Topic id to move.
+    pub topic_id: String,
+    /// Opaque key identifying this write; replay returns the first result.
+    #[arg(long)]
+    pub idempotency_key: String,
+    /// Existing folder id to file the topic in, or null to unfile.
+    #[arg(long = "folder-id")]
+    pub folder_id: serde_json::Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Args)]
+pub struct TopicArchiveArgs {
+    /// Topic id to archive or restore.
+    pub topic_id: String,
+    /// Opaque key identifying this write; replay returns the first result.
+    #[arg(long)]
+    pub idempotency_key: String,
+    /// True archives the topic; false brings it back.
+    #[arg(long)]
+    pub archived: bool,
 }

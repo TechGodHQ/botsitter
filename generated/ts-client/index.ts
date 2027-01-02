@@ -24,6 +24,38 @@ export interface BotsitterInfo {
   version: string;
 }
 
+/** Declared response model `DeletedEntity`. */
+export interface DeletedEntity {
+  id: string;
+}
+
+/** Declared response model `Folder`. */
+export interface Folder {
+  id: string;
+  name: string;
+  order: number;
+}
+
+/** Declared response model `FolderList`. */
+export interface FolderList {
+  folders: Folder[];
+}
+
+/** Declared response model `Topic`. */
+export interface Topic {
+  archived_at: string | null;
+  created_at: string;
+  folder_id: string | null;
+  id: string;
+  last_activity_at: string;
+  name: string;
+}
+
+/** Declared response model `TopicList`. */
+export interface TopicList {
+  topics: Topic[];
+}
+
 /** Construction options for the generated client. */
 export interface ClientOptions {
   /** Absolute service URL, with an optional path prefix. */
@@ -54,6 +86,106 @@ export interface BotsitterInfoParams {
 /** Result type declared as `BotsitterInfo` with schema `BotsitterInfo`. */
 export type BotsitterInfoResult = BotsitterInfo;
 
+/** Law 1. Return every folder ordered by order, then id. */
+export interface FolderListParams {
+}
+
+/** Result type declared as `FolderList` with schema `FolderList`. */
+export type FolderListResult = FolderList;
+
+/** Law 1. Create a folder at the next order position. */
+export interface FolderCreateParams {
+  idempotency_key: string;
+  name: string;
+}
+
+/** Result type declared as `Folder` with schema `Folder`. */
+export type FolderCreateResult = Folder;
+
+/** Law 1. Rename one folder. */
+export interface FolderRenameParams {
+  folder_id: string;
+  idempotency_key: string;
+  name: string;
+}
+
+/** Result type declared as `Folder` with schema `Folder`. */
+export type FolderRenameResult = Folder;
+
+/** Law 1. Reorder the single folder list atomically; the array must be exactly the existing folder ids. */
+export interface FolderReorderParams {
+  idempotency_key: string;
+  folder_ids: Array<string>;
+}
+
+/** Result type declared as `FolderList` with schema `FolderList`. */
+export type FolderReorderResult = FolderList;
+
+/** Law 1. Delete one folder; its topics stay and become unfiled. */
+export interface FolderDeleteParams {
+  folder_id: string;
+  idempotency_key: string;
+}
+
+/** Result type declared as `DeletedEntity` with schema `DeletedEntity`. */
+export type FolderDeleteResult = DeletedEntity;
+
+/** Law 1. List topics with everything first, then last_activity_at descending, then id. */
+export interface TopicListParams {
+  archived?: boolean;
+}
+
+/** Result type declared as `TopicList` with schema `TopicList`. */
+export type TopicListResult = TopicList;
+
+/** Law 1. Return one topic. */
+export interface TopicGetParams {
+  topic_id: string;
+}
+
+/** Result type declared as `Topic` with schema `Topic`. */
+export type TopicGetResult = Topic;
+
+/** Law 1. Create a long-lived topic, optionally filed in an existing folder. */
+export interface TopicCreateParams {
+  idempotency_key: string;
+  name: string;
+  folder_id?: string | null;
+}
+
+/** Result type declared as `Topic` with schema `Topic`. */
+export type TopicCreateResult = Topic;
+
+/** Law 1. Rename one topic; the built-in everything topic is immutable. */
+export interface TopicRenameParams {
+  topic_id: string;
+  idempotency_key: string;
+  name: string;
+}
+
+/** Result type declared as `Topic` with schema `Topic`. */
+export type TopicRenameResult = Topic;
+
+/** Law 1. File a topic in a folder, or unfile it with null; everything is immutable. */
+export interface TopicMoveParams {
+  topic_id: string;
+  idempotency_key: string;
+  folder_id: string | null;
+}
+
+/** Result type declared as `Topic` with schema `Topic`. */
+export type TopicMoveResult = Topic;
+
+/** Law 1. Set or clear a topic's archive flag; everything is immutable. */
+export interface TopicArchiveParams {
+  topic_id: string;
+  idempotency_key: string;
+  archived: boolean;
+}
+
+/** Result type declared as `Topic` with schema `Topic`. */
+export type TopicArchiveResult = Topic;
+
 /** Typed fetch client for the operations declared by this project. */
 export class BotsitterClient {
   private readonly baseUrl: string;
@@ -71,6 +203,129 @@ export class BotsitterClient {
     const url = this.makeUrl("/info");
     return this.request(url, {
       method: "GET",
+    });
+  }
+
+  /** Law 1. Return every folder ordered by order, then id. */
+  async folderList(): Promise<FolderListResult> {
+    const url = this.makeUrl("/folders");
+    return this.request(url, {
+      method: "GET",
+    });
+  }
+
+  /** Law 1. Create a folder at the next order position. */
+  async folderCreate(params: FolderCreateParams): Promise<FolderCreateResult> {
+    const url = this.makeUrl("/folders");
+    return this.request(url, {
+      method: "POST",
+      body: JSON.stringify({
+        "idempotency_key": params.idempotency_key,
+        "name": params.name,
+      }),
+    });
+  }
+
+  /** Law 1. Rename one folder. */
+  async folderRename(params: FolderRenameParams): Promise<FolderRenameResult> {
+    const url = this.makeUrl("/folders/" + encodeURIComponent(String(params.folder_id)) + "/rename");
+    return this.request(url, {
+      method: "POST",
+      body: JSON.stringify({
+        "idempotency_key": params.idempotency_key,
+        "name": params.name,
+      }),
+    });
+  }
+
+  /** Law 1. Reorder the single folder list atomically; the array must be exactly the existing folder ids. */
+  async folderReorder(params: FolderReorderParams): Promise<FolderReorderResult> {
+    const url = this.makeUrl("/folders/reorder");
+    return this.request(url, {
+      method: "POST",
+      body: JSON.stringify({
+        "idempotency_key": params.idempotency_key,
+        "folder_ids": params.folder_ids,
+      }),
+    });
+  }
+
+  /** Law 1. Delete one folder; its topics stay and become unfiled. */
+  async folderDelete(params: FolderDeleteParams): Promise<FolderDeleteResult> {
+    const url = this.makeUrl("/folders/" + encodeURIComponent(String(params.folder_id)) + "/delete");
+    return this.request(url, {
+      method: "POST",
+      body: JSON.stringify({
+        "idempotency_key": params.idempotency_key,
+      }),
+    });
+  }
+
+  /** Law 1. List topics with everything first, then last_activity_at descending, then id. */
+  async topicList(params: TopicListParams = {}): Promise<TopicListResult> {
+    const url = this.makeUrl("/topics");
+    if (params.archived !== undefined) {
+      url.searchParams.set("archived", String(params.archived));
+    }
+    return this.request(url, {
+      method: "GET",
+    });
+  }
+
+  /** Law 1. Return one topic. */
+  async topicGet(params: TopicGetParams): Promise<TopicGetResult> {
+    const url = this.makeUrl("/topics/" + encodeURIComponent(String(params.topic_id)));
+    return this.request(url, {
+      method: "GET",
+    });
+  }
+
+  /** Law 1. Create a long-lived topic, optionally filed in an existing folder. */
+  async topicCreate(params: TopicCreateParams): Promise<TopicCreateResult> {
+    const url = this.makeUrl("/topics");
+    return this.request(url, {
+      method: "POST",
+      body: JSON.stringify({
+        "idempotency_key": params.idempotency_key,
+        "name": params.name,
+        "folder_id": params.folder_id,
+      }),
+    });
+  }
+
+  /** Law 1. Rename one topic; the built-in everything topic is immutable. */
+  async topicRename(params: TopicRenameParams): Promise<TopicRenameResult> {
+    const url = this.makeUrl("/topics/" + encodeURIComponent(String(params.topic_id)) + "/rename");
+    return this.request(url, {
+      method: "POST",
+      body: JSON.stringify({
+        "idempotency_key": params.idempotency_key,
+        "name": params.name,
+      }),
+    });
+  }
+
+  /** Law 1. File a topic in a folder, or unfile it with null; everything is immutable. */
+  async topicMove(params: TopicMoveParams): Promise<TopicMoveResult> {
+    const url = this.makeUrl("/topics/" + encodeURIComponent(String(params.topic_id)) + "/move");
+    return this.request(url, {
+      method: "POST",
+      body: JSON.stringify({
+        "idempotency_key": params.idempotency_key,
+        "folder_id": params.folder_id,
+      }),
+    });
+  }
+
+  /** Law 1. Set or clear a topic's archive flag; everything is immutable. */
+  async topicArchive(params: TopicArchiveParams): Promise<TopicArchiveResult> {
+    const url = this.makeUrl("/topics/" + encodeURIComponent(String(params.topic_id)) + "/archive");
+    return this.request(url, {
+      method: "POST",
+      body: JSON.stringify({
+        "idempotency_key": params.idempotency_key,
+        "archived": params.archived,
+      }),
     });
   }
 

@@ -1,4 +1,70 @@
 models:
+  Folder:
+    type: object
+    additionalProperties: false
+    required: [id, name, order]
+    properties:
+      id:
+        type: string
+        format: uuid
+      name:
+        type: string
+      order:
+        type: integer
+        minimum: 0
+
+  FolderList:
+    type: object
+    additionalProperties: false
+    required: [folders]
+    properties:
+      folders:
+        type: array
+        items:
+          $ref: "#/models/Folder"
+
+  Topic:
+    type: object
+    additionalProperties: false
+    required: [id, name, folder_id, archived_at, created_at, last_activity_at]
+    properties:
+      id:
+        type: string
+        format: uuid
+      name:
+        type: string
+      folder_id:
+        type: [string, "null"]
+        format: uuid
+      archived_at:
+        type: [string, "null"]
+        format: date-time
+      created_at:
+        type: string
+        format: date-time
+      last_activity_at:
+        type: string
+        format: date-time
+
+  TopicList:
+    type: object
+    additionalProperties: false
+    required: [topics]
+    properties:
+      topics:
+        type: array
+        items:
+          $ref: "#/models/Topic"
+
+  DeletedEntity:
+    type: object
+    additionalProperties: false
+    required: [id]
+    properties:
+      id:
+        type: string
+        format: uuid
+
   BotsitterInfo:
     type: object
     required: [name, version, laws, outgoing_network_calls, storage]
@@ -24,3 +90,234 @@ operations:
     output_type: BotsitterInfo
     output_schema: BotsitterInfo
     parameters: []
+
+  - name: folder_list
+    description: Law 1. Return every folder ordered by order, then id.
+    method: GET
+    path: /folders
+    read: true
+    output_type: FolderList
+    output_schema: FolderList
+    parameters: []
+
+  - name: folder_create
+    description: Law 1. Create a folder at the next order position.
+    method: POST
+    path: /folders
+    read: false
+    output_type: Folder
+    output_schema: Folder
+    parameters:
+      - name: idempotency_key
+        description: Opaque key identifying this write; replay returns the first result.
+        type: string
+        required: true
+        location: body
+      - name: name
+        description: Folder name, 1-200 characters after trimming.
+        type: string
+        required: true
+        location: body
+
+  - name: folder_rename
+    description: Law 1. Rename one folder.
+    method: POST
+    path: /folders/{folder_id}/rename
+    read: false
+    output_type: Folder
+    output_schema: Folder
+    parameters:
+      - name: folder_id
+        description: Folder id to rename.
+        type: string
+        required: true
+        location: path
+      - name: idempotency_key
+        description: Opaque key identifying this write; replay returns the first result.
+        type: string
+        required: true
+        location: body
+      - name: name
+        description: New folder name, 1-200 characters after trimming.
+        type: string
+        required: true
+        location: body
+
+  - name: folder_reorder
+    description: Law 1. Reorder the single folder list atomically; the array must be exactly the existing folder ids.
+    method: POST
+    path: /folders/reorder
+    read: false
+    output_type: FolderList
+    output_schema: FolderList
+    parameters:
+      - name: idempotency_key
+        description: Opaque key identifying this write; replay returns the first result.
+        type: string
+        required: true
+        location: body
+      - name: folder_ids
+        description: Every existing folder id, once, in the new display order.
+        type: json
+        required: true
+        location: body
+        schema:
+          type: array
+          items:
+            type: string
+            format: uuid
+        cli:
+          flag: folder-ids
+
+  - name: folder_delete
+    description: Law 1. Delete one folder; its topics stay and become unfiled.
+    method: POST
+    path: /folders/{folder_id}/delete
+    read: false
+    output_type: DeletedEntity
+    output_schema: DeletedEntity
+    parameters:
+      - name: folder_id
+        description: Folder id to delete.
+        type: string
+        required: true
+        location: path
+      - name: idempotency_key
+        description: Opaque key identifying this write; replay returns the first result.
+        type: string
+        required: true
+        location: body
+
+  - name: topic_list
+    description: Law 1. List topics with everything first, then last_activity_at descending, then id.
+    method: GET
+    path: /topics
+    read: true
+    output_type: TopicList
+    output_schema: TopicList
+    parameters:
+      - name: archived
+        description: Include archived topics when true; defaults to false.
+        type: bool
+        required: false
+        location: query
+
+  - name: topic_get
+    description: Law 1. Return one topic.
+    method: GET
+    path: /topics/{topic_id}
+    read: true
+    output_type: Topic
+    output_schema: Topic
+    parameters:
+      - name: topic_id
+        description: Topic id to fetch.
+        type: string
+        required: true
+        location: path
+
+  - name: topic_create
+    description: Law 1. Create a long-lived topic, optionally filed in an existing folder.
+    method: POST
+    path: /topics
+    read: false
+    output_type: Topic
+    output_schema: Topic
+    parameters:
+      - name: idempotency_key
+        description: Opaque key identifying this write; replay returns the first result.
+        type: string
+        required: true
+        location: body
+      - name: name
+        description: Topic name, 1-200 characters after trimming.
+        type: string
+        required: true
+        location: body
+      - name: folder_id
+        description: Existing folder id to file the topic in, or null for unfiled.
+        type: json
+        required: false
+        location: body
+        schema:
+          type: [string, "null"]
+          format: uuid
+        cli:
+          flag: folder-id
+
+  - name: topic_rename
+    description: Law 1. Rename one topic; the built-in everything topic is immutable.
+    method: POST
+    path: /topics/{topic_id}/rename
+    read: false
+    output_type: Topic
+    output_schema: Topic
+    parameters:
+      - name: topic_id
+        description: Topic id to rename.
+        type: string
+        required: true
+        location: path
+      - name: idempotency_key
+        description: Opaque key identifying this write; replay returns the first result.
+        type: string
+        required: true
+        location: body
+      - name: name
+        description: New topic name, 1-200 characters after trimming.
+        type: string
+        required: true
+        location: body
+
+  - name: topic_move
+    description: Law 1. File a topic in a folder, or unfile it with null; everything is immutable.
+    method: POST
+    path: /topics/{topic_id}/move
+    read: false
+    output_type: Topic
+    output_schema: Topic
+    parameters:
+      - name: topic_id
+        description: Topic id to move.
+        type: string
+        required: true
+        location: path
+      - name: idempotency_key
+        description: Opaque key identifying this write; replay returns the first result.
+        type: string
+        required: true
+        location: body
+      - name: folder_id
+        description: Existing folder id to file the topic in, or null to unfile.
+        type: json
+        required: true
+        location: body
+        schema:
+          type: [string, "null"]
+          format: uuid
+        cli:
+          flag: folder-id
+
+  - name: topic_archive
+    description: Law 1. Set or clear a topic's archive flag; everything is immutable.
+    method: POST
+    path: /topics/{topic_id}/archive
+    read: false
+    output_type: Topic
+    output_schema: Topic
+    parameters:
+      - name: topic_id
+        description: Topic id to archive or restore.
+        type: string
+        required: true
+        location: path
+      - name: idempotency_key
+        description: Opaque key identifying this write; replay returns the first result.
+        type: string
+        required: true
+        location: body
+      - name: archived
+        description: True archives the topic; false brings it back.
+        type: bool
+        required: true
+        location: body
