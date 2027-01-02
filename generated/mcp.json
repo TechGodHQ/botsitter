@@ -1,6 +1,50 @@
 {
   "locations": {
-    "botsitter_info": {}
+    "botsitter_info": {},
+    "folder_create": {
+      "idempotency_key": "body",
+      "name": "body"
+    },
+    "folder_delete": {
+      "folder_id": "path",
+      "idempotency_key": "body"
+    },
+    "folder_list": {},
+    "folder_rename": {
+      "folder_id": "path",
+      "idempotency_key": "body",
+      "name": "body"
+    },
+    "folder_reorder": {
+      "folder_ids": "body",
+      "idempotency_key": "body"
+    },
+    "topic_archive": {
+      "archived": "body",
+      "idempotency_key": "body",
+      "topic_id": "path"
+    },
+    "topic_create": {
+      "folder_id": "body",
+      "idempotency_key": "body",
+      "name": "body"
+    },
+    "topic_get": {
+      "topic_id": "path"
+    },
+    "topic_list": {
+      "archived": "query"
+    },
+    "topic_move": {
+      "folder_id": "body",
+      "idempotency_key": "body",
+      "topic_id": "path"
+    },
+    "topic_rename": {
+      "idempotency_key": "body",
+      "name": "body",
+      "topic_id": "path"
+    }
   },
   "tools": [
     {
@@ -39,6 +83,690 @@
           "laws",
           "outgoing_network_calls",
           "storage"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "description": "Law 1. Return every folder ordered by order, then id.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "name": "folder_list",
+      "outputSchema": {
+        "$defs": {
+          "Folder": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "order": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "order"
+            ],
+            "type": "object"
+          },
+          "FolderList": {
+            "additionalProperties": false,
+            "properties": {
+              "folders": {
+                "items": {
+                  "$ref": "#/$defs/Folder"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "folders"
+            ],
+            "type": "object"
+          }
+        },
+        "$ref": "#/$defs/FolderList",
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      }
+    },
+    {
+      "description": "Law 1. Create a folder at the next order position.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "idempotency_key": {
+            "description": "Opaque key identifying this write; replay returns the first result.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Folder name, 1-200 characters after trimming.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "idempotency_key",
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "folder_create",
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "order": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "order"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "description": "Law 1. Rename one folder.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "folder_id": {
+            "description": "Folder id to rename.",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "description": "Opaque key identifying this write; replay returns the first result.",
+            "type": "string"
+          },
+          "name": {
+            "description": "New folder name, 1-200 characters after trimming.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "folder_id",
+          "idempotency_key",
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "folder_rename",
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "order": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "order"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "description": "Law 1. Reorder the single folder list atomically; the array must be exactly the existing folder ids.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "folder_ids": {
+            "description": "Every existing folder id, once, in the new display order.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "idempotency_key": {
+            "description": "Opaque key identifying this write; replay returns the first result.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "idempotency_key",
+          "folder_ids"
+        ],
+        "type": "object"
+      },
+      "name": "folder_reorder",
+      "outputSchema": {
+        "$defs": {
+          "Folder": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "order": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "order"
+            ],
+            "type": "object"
+          },
+          "FolderList": {
+            "additionalProperties": false,
+            "properties": {
+              "folders": {
+                "items": {
+                  "$ref": "#/$defs/Folder"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "folders"
+            ],
+            "type": "object"
+          }
+        },
+        "$ref": "#/$defs/FolderList",
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      }
+    },
+    {
+      "description": "Law 1. Delete one folder; its topics stay and become unfiled.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "folder_id": {
+            "description": "Folder id to delete.",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "description": "Opaque key identifying this write; replay returns the first result.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "folder_id",
+          "idempotency_key"
+        ],
+        "type": "object"
+      },
+      "name": "folder_delete",
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "description": "Law 1. List topics with everything first, then last_activity_at descending, then id.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "archived": {
+            "description": "Include archived topics when true; defaults to false.",
+            "type": "boolean"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "topic_list",
+      "outputSchema": {
+        "$defs": {
+          "Topic": {
+            "additionalProperties": false,
+            "properties": {
+              "archived_at": {
+                "format": "date-time",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "created_at": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "folder_id": {
+                "format": "uuid",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "last_activity_at": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "folder_id",
+              "archived_at",
+              "created_at",
+              "last_activity_at"
+            ],
+            "type": "object"
+          },
+          "TopicList": {
+            "additionalProperties": false,
+            "properties": {
+              "topics": {
+                "items": {
+                  "$ref": "#/$defs/Topic"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "topics"
+            ],
+            "type": "object"
+          }
+        },
+        "$ref": "#/$defs/TopicList",
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      }
+    },
+    {
+      "description": "Law 1. Return one topic.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "topic_id": {
+            "description": "Topic id to fetch.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "topic_id"
+        ],
+        "type": "object"
+      },
+      "name": "topic_get",
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "archived_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "folder_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "last_activity_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "folder_id",
+          "archived_at",
+          "created_at",
+          "last_activity_at"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "description": "Law 1. Create a long-lived topic, optionally filed in an existing folder.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "folder_id": {
+            "description": "Existing folder id to file the topic in, or null for unfiled.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "idempotency_key": {
+            "description": "Opaque key identifying this write; replay returns the first result.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Topic name, 1-200 characters after trimming.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "idempotency_key",
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "topic_create",
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "archived_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "folder_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "last_activity_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "folder_id",
+          "archived_at",
+          "created_at",
+          "last_activity_at"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "description": "Law 1. Rename one topic; the built-in everything topic is immutable.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "idempotency_key": {
+            "description": "Opaque key identifying this write; replay returns the first result.",
+            "type": "string"
+          },
+          "name": {
+            "description": "New topic name, 1-200 characters after trimming.",
+            "type": "string"
+          },
+          "topic_id": {
+            "description": "Topic id to rename.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "topic_id",
+          "idempotency_key",
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "topic_rename",
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "archived_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "folder_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "last_activity_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "folder_id",
+          "archived_at",
+          "created_at",
+          "last_activity_at"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "description": "Law 1. File a topic in a folder, or unfile it with null; everything is immutable.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "folder_id": {
+            "description": "Existing folder id to file the topic in, or null to unfile.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "idempotency_key": {
+            "description": "Opaque key identifying this write; replay returns the first result.",
+            "type": "string"
+          },
+          "topic_id": {
+            "description": "Topic id to move.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "topic_id",
+          "idempotency_key",
+          "folder_id"
+        ],
+        "type": "object"
+      },
+      "name": "topic_move",
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "archived_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "folder_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "last_activity_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "folder_id",
+          "archived_at",
+          "created_at",
+          "last_activity_at"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "description": "Law 1. Set or clear a topic's archive flag; everything is immutable.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "archived": {
+            "description": "True archives the topic; false brings it back.",
+            "type": "boolean"
+          },
+          "idempotency_key": {
+            "description": "Opaque key identifying this write; replay returns the first result.",
+            "type": "string"
+          },
+          "topic_id": {
+            "description": "Topic id to archive or restore.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "topic_id",
+          "idempotency_key",
+          "archived"
+        ],
+        "type": "object"
+      },
+      "name": "topic_archive",
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "archived_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "folder_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "last_activity_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "folder_id",
+          "archived_at",
+          "created_at",
+          "last_activity_at"
         ],
         "type": "object"
       }

@@ -5,6 +5,14 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod models;
+pub mod validation;
+
+pub use models::{
+    DeletedEntity, Folder, FolderList, Topic, TopicList, EVERYTHING_TOPIC_ID, EVERYTHING_TOPIC_NAME,
+};
+pub use validation::{normalize_name, valid_idempotency_key};
+
 /// Number of design laws in `.creed/config/context.md`.
 pub const DESIGN_LAWS: u8 = 8;
 

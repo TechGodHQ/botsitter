@@ -12,6 +12,7 @@ anyhow = "1"
 axum = "0.8"
 botsitter-core = { path = "../botsitter-core" }
 botsitter-store = { path = "../botsitter-store" }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 clap = { version = "4", features = ["derive"] }
 hydra-mcp-http = { git = "https://github.com/TechGodHQ/hydra", tag = "v0.4.2" }
 serde = { version = "1", features = ["derive"] }
@@ -19,4 +20,5 @@ serde_json = "1"
 tokio = { version = "1", features = ["full"] }
 
 [dev-dependencies]
+tempfile = "3"
 tower = { version = "0.5", features = ["util"] }
